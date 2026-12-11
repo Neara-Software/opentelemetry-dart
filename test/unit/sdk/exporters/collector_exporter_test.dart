@@ -4,6 +4,7 @@
 @TestOn('vm')
 import 'dart:typed_data';
 
+import 'package:fixnum/fixnum.dart';
 import 'package:http/http.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:logging/logging.dart';
@@ -28,6 +29,7 @@ void main() {
       Uri.parse('https://example.test/s/opentelemetry-collector/v1/traces');
 
   group('backoff', backoffTests);
+  group('attribute values', attributeValueTests);
 
   group('Send spans with success - ', () {
     late MockHttpClient mockClient;
@@ -432,5 +434,131 @@ void backoffTests() {
   test('backs off after a network failure', () async {
     respond(() => Future.error(ClientException('stalled')));
     await expectPostsAfterTwoExports(1);
+  });
+}
+
+void attributeValueTests() {
+  final uri = Uri.parse('https://example.test/v1/traces');
+  late MockHttpClient mockClient;
+  setUp(() {
+    mockClient = MockHttpClient();
+    when(() => mockClient.post(uri,
+            body: any(named: 'body'), headers: any(named: 'headers')))
+        .thenAnswer((_) async => Response('', 200));
+  });
+
+  /// Exports one span with [attribute] and returns the value the collector
+  /// receives for it.
+  Future<pb_common.AnyValue> exported(api.Attribute attribute) async {
+    final span = Span(
+        'foo',
+        api.SpanContext(api.TraceId([1, 2, 3]), api.SpanId([7, 8, 9]),
+            api.TraceFlags.sampled, api.TraceState.empty()),
+        api.SpanId([4, 5, 6]),
+        [],
+        sdk.DateTimeTimeProvider(),
+        sdk.Resource([]),
+        sdk.InstrumentationScope('library_name', 'library_version', '', []),
+        api.SpanKind.client,
+        [],
+        sdk.SpanLimits(),
+        sdk.DateTimeTimeProvider().now)
+      ..setAttribute(attribute)
+      ..end();
+    await sdk.CollectorExporter(uri, httpClient: mockClient).export([span]);
+    final body = verify(() => mockClient.post(uri,
+        body: captureAny(named: 'body'),
+        headers: any(named: 'headers'))).captured.single as Uint8List;
+    final attributes =
+        pb_trace_service.ExportTraceServiceRequest.fromBuffer(body)
+            .resourceSpans
+            .single
+            .scopeSpans
+            .single
+            .spans
+            .single
+            .attributes;
+    expect(attributes.map((a) => a.key), [attribute.key]);
+    return attributes.single.value;
+  }
+
+  pb_common.AnyValue array(List<pb_common.AnyValue> values) =>
+      pb_common.AnyValue(arrayValue: pb_common.ArrayValue(values: values));
+
+  test('a string', () async {
+    expect(await exported(api.Attribute.fromString('k', 'a')),
+        pb_common.AnyValue(stringValue: 'a'));
+  });
+
+  test('a bool', () async {
+    expect(await exported(api.Attribute.fromBoolean('k', true)),
+        pb_common.AnyValue(boolValue: true));
+  });
+
+  test('an int', () async {
+    expect(await exported(api.Attribute.fromInt('k', 3)),
+        pb_common.AnyValue(intValue: Int64(3)));
+  });
+
+  test('a double', () async {
+    expect(await exported(api.Attribute.fromDouble('k', 1.5)),
+        pb_common.AnyValue(doubleValue: 1.5));
+  });
+
+  test('a string list, with its items', () async {
+    final value = await exported(
+        api.Attribute.fromStringList('k', ['internal', 'options']));
+    expect(value.hasArrayValue(), isTrue);
+    expect(value.arrayValue.values.map((v) => v.stringValue),
+        ['internal', 'options']);
+    expect(
+        value,
+        array([
+          pb_common.AnyValue(stringValue: 'internal'),
+          pb_common.AnyValue(stringValue: 'options'),
+        ]));
+  });
+
+  test('a bool list', () async {
+    expect(
+        await exported(api.Attribute.fromBooleanList('k', [true, false])),
+        array([
+          pb_common.AnyValue(boolValue: true),
+          pb_common.AnyValue(boolValue: false),
+        ]));
+  });
+
+  test('an int list', () async {
+    expect(
+        await exported(api.Attribute.fromIntList('k', [3, -4])),
+        array([
+          pb_common.AnyValue(intValue: Int64(3)),
+          pb_common.AnyValue(intValue: Int64(-4)),
+        ]));
+  });
+
+  test('a double list', () async {
+    expect(
+        await exported(api.Attribute.fromDoubleList('k', [1.5, 2.0])),
+        array([
+          pb_common.AnyValue(doubleValue: 1.5),
+          pb_common.AnyValue(doubleValue: 2.0),
+        ]));
+  });
+
+  test('an empty string list', () async {
+    expect(await exported(api.Attribute.fromStringList('k', [])), array([]));
+  });
+
+  test('an empty bool list', () async {
+    expect(await exported(api.Attribute.fromBooleanList('k', [])), array([]));
+  });
+
+  test('an empty int list', () async {
+    expect(await exported(api.Attribute.fromIntList('k', [])), array([]));
+  });
+
+  test('an empty double list', () async {
+    expect(await exported(api.Attribute.fromDoubleList('k', [])), array([]));
   });
 }
