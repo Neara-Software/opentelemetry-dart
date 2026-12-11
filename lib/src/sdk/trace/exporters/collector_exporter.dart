@@ -271,43 +271,32 @@ class CollectorExporter implements sdk.SpanExporter {
         return pb_common.AnyValue(doubleValue: value as double);
       case int:
         return pb_common.AnyValue(intValue: Int64(value as int));
-      case List:
-        final list = value as List;
-        if (list.isNotEmpty) {
-          switch (list[0].runtimeType) {
-            case String:
-              final values = [] as List<pb_common.AnyValue>;
-              for (final str in list) {
-                values.add(pb_common.AnyValue(stringValue: str));
-              }
-              return pb_common.AnyValue(
-                  arrayValue: pb_common.ArrayValue(values: values));
-            case bool:
-              final values = [] as List<pb_common.AnyValue>;
-              for (final b in list) {
-                values.add(pb_common.AnyValue(boolValue: b));
-              }
-              return pb_common.AnyValue(
-                  arrayValue: pb_common.ArrayValue(values: values));
-            case double:
-              final values = [] as List<pb_common.AnyValue>;
-              for (final d in list) {
-                values.add(pb_common.AnyValue(doubleValue: d));
-              }
-              return pb_common.AnyValue(
-                  arrayValue: pb_common.ArrayValue(values: values));
-            case int:
-              final values = [] as List<pb_common.AnyValue>;
-              for (final i in list) {
-                values.add(pb_common.AnyValue(intValue: i));
-              }
-              return pb_common.AnyValue(
-                  arrayValue: pb_common.ArrayValue(values: values));
-          }
-        }
+    }
+    // A list's runtimeType is List<String>, List<int> and so on (JSArray<...>
+    // under dart2js), never plain List, so lists are matched by type test.
+    // Each list converts its items by its element type: under dart2js an int
+    // is also a double, so testing each item's type could change its kind.
+    if (value is List<String>) {
+      return _arrayValue(value.map((v) => pb_common.AnyValue(stringValue: v)));
+    }
+    if (value is List<bool>) {
+      return _arrayValue(value.map((v) => pb_common.AnyValue(boolValue: v)));
+    }
+    if (value is List<int>) {
+      // An app in unsound null safety can pass a null item, which Int64
+      // throws on, losing the whole batch; the other kinds leave it empty.
+      return _arrayValue(value.map((int? v) => v == null
+          ? pb_common.AnyValue()
+          : pb_common.AnyValue(intValue: Int64(v))));
+    }
+    if (value is List<double>) {
+      return _arrayValue(value.map((v) => pb_common.AnyValue(doubleValue: v)));
     }
     return pb_common.AnyValue();
   }
+
+  pb_common.AnyValue _arrayValue(Iterable<pb_common.AnyValue> values) =>
+      pb_common.AnyValue(arrayValue: pb_common.ArrayValue(values: values));
 
   @Deprecated(
       'This method will be removed in 0.19.0. Use [SpanProcessor] instead.')
