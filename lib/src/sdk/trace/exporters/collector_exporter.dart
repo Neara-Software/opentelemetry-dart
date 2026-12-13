@@ -277,26 +277,30 @@ class CollectorExporter implements sdk.SpanExporter {
     // Each list converts its items by its element type: under dart2js an int
     // is also a double, so testing each item's type could change its kind.
     if (value is List<String>) {
-      return _arrayValue(value.map((v) => pb_common.AnyValue(stringValue: v)));
+      return _arrayValue(value, (v) => pb_common.AnyValue(stringValue: v));
     }
     if (value is List<bool>) {
-      return _arrayValue(value.map((v) => pb_common.AnyValue(boolValue: v)));
+      return _arrayValue(value, (v) => pb_common.AnyValue(boolValue: v));
     }
     if (value is List<int>) {
-      // An app in unsound null safety can pass a null item, which Int64
-      // throws on, losing the whole batch; the other kinds leave it empty.
-      return _arrayValue(value.map((int? v) => v == null
-          ? pb_common.AnyValue()
-          : pb_common.AnyValue(intValue: Int64(v))));
+      return _arrayValue(value, (v) => pb_common.AnyValue(intValue: Int64(v)));
     }
     if (value is List<double>) {
-      return _arrayValue(value.map((v) => pb_common.AnyValue(doubleValue: v)));
+      return _arrayValue(value, (v) => pb_common.AnyValue(doubleValue: v));
     }
     return pb_common.AnyValue();
   }
 
-  pb_common.AnyValue _arrayValue(Iterable<pb_common.AnyValue> values) =>
-      pb_common.AnyValue(arrayValue: pb_common.ArrayValue(values: values));
+  // An app running with unsound null safety can put a null item in any list.
+  // Each null item is sent as an empty AnyValue, whatever the list's type.
+  // Int64 would throw on it on the VM, losing the batch, and read it as 0
+  // under dart2js.
+  pb_common.AnyValue _arrayValue<T extends Object>(
+          List<T?> items, pb_common.AnyValue Function(T) toAnyValue) =>
+      pb_common.AnyValue(
+          arrayValue: pb_common.ArrayValue(
+              values: items.map(
+                  (v) => v == null ? pb_common.AnyValue() : toAnyValue(v))));
 
   @Deprecated(
       'This method will be removed in 0.19.0. Use [SpanProcessor] instead.')
