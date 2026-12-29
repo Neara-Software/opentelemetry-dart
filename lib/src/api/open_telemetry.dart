@@ -138,7 +138,8 @@ Future<T> trace<T>(String name, Future<T> Function() fn,
   try {
     return await Zone.current.fork().run(() {
       final token = api.Context.attach(api.contextWithSpan(context!, span));
-      return fn().whenComplete(() {
+      // Future.sync, so that a synchronous throw from fn still detaches.
+      return Future.sync(fn).whenComplete(() {
         if (!api.Context.detach(token)) {
           span.addEvent('unexpected (mismatched) token given to detach');
         }
@@ -187,10 +188,13 @@ T traceSync<T>(String name, T Function() fn,
     return Zone.current.fork().run(() {
       final token = api.Context.attach(api.contextWithSpan(context!, span));
 
-      final r = fn();
-
-      if (!api.Context.detach(token)) {
-        span.addEvent('unexpected (mismatched) token given to detach');
+      final T r;
+      try {
+        r = fn();
+      } finally {
+        if (!api.Context.detach(token)) {
+          span.addEvent('unexpected (mismatched) token given to detach');
+        }
       }
 
       if (r is Future) {
