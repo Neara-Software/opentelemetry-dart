@@ -75,24 +75,41 @@ Zone zone([Context? context]) => Zone.current.fork(
       return parent.run(zone, fn);
     }));
 
-/// Returns the latest non-empty context stack, or the root stack if no context
-/// stack is found.
-List<ContextStackEntry> _currentContextStack(Zone zone) {
-  var stack = _stacks[zone];
-  while (stack == null || stack.isEmpty) {
-    // walk up the zone tree to find the first non-null, non-empty context stack
-    final parent = zone.parent;
-    if (parent == null) {
-      return _stacks[Zone.root] ?? [];
+/// Returns the zone holding the latest non-empty context stack, walking up the
+/// zone tree from [zone], or the root zone if no context stack is found.
+Zone _currentContextStackZone(Zone zone) {
+  Zone? candidate = zone;
+  while (candidate != null) {
+    final stack = _stacks[candidate];
+    if (stack != null && stack.isNotEmpty) {
+      return candidate;
     }
-    zone = parent;
-    stack = _stacks[zone];
+    candidate = candidate.parent;
   }
-  return stack;
+  return Zone.root;
 }
 
+/// Removes the entry at [index] from [zone]'s context [stack], and the stack
+/// itself once it is empty.
+///
+/// An empty stack is never read, but keeping it would keep [zone] reachable
+/// for the life of the process: `trace` and `traceSync` fork a zone per call.
+/// The root zone's stack stays.
+void _removeStackEntry(Zone zone, List<ContextStackEntry> stack, int index) {
+  stack.removeAt(index);
+  if (stack.isEmpty && zone != Zone.root) {
+    _stacks.remove(zone);
+  }
+}
+
+/// The number of zones holding a context stack, the root zone's included.
+@visibleForTesting
+int contextStackZoneCount() => _stacks.length;
+
 Context _currentContext([Zone? zone]) =>
-    _currentContextStack(zone ?? Zone.current).lastOrNull?.context ??
+    _stacks[_currentContextStackZone(zone ?? Zone.current)]
+        ?.lastOrNull
+        ?.context ??
     _rootContext;
 
 class Context {
@@ -160,7 +177,8 @@ class Context {
   /// not expected, a warning will be logged.
   @experimental
   static bool detach(ContextToken token, [Zone? zone]) {
-    final stack = _currentContextStack(zone ?? Zone.current);
+    final stackZone = _currentContextStackZone(zone ?? Zone.current);
+    final stack = _stacks[stackZone] ?? [];
 
     final index = stack.indexWhere((c) => c.token == token);
 
@@ -172,7 +190,7 @@ class Context {
 
     if (index != -1) {
       // context found in the latest stack, possibly the latest entry
-      stack.removeAt(index);
+      _removeStackEntry(stackZone, stack, index);
       return match;
     }
 
@@ -186,7 +204,7 @@ class Context {
       final index = stack?.indexWhere((c) => c.token == token);
       if (index != null && index != -1) {
         // token found, remove it, but return false since it wasn't expected
-        stack!.removeAt(index);
+        _removeStackEntry(zone, stack!, index);
         return false;
       }
       zone = zone.parent;
