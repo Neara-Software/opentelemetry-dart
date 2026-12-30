@@ -5,6 +5,8 @@
 
 import 'package:opentelemetry/api.dart';
 import 'package:opentelemetry/sdk.dart' as sdk;
+import 'package:opentelemetry/src/api/context/context.dart'
+    show contextStackZoneCount;
 import 'package:opentelemetry/src/sdk/trace/span.dart' as sdk show Span;
 import 'package:opentelemetry/src/sdk/trace/tracer.dart' as sdk show Tracer;
 import 'package:test/test.dart';
@@ -34,6 +36,37 @@ void main() {
 
     expect(span.startTime, isNotNull);
     expect(span.endTime, isNotNull);
+  });
+
+  test('trace leaves no context stack behind', () async {
+    final zones = contextStackZoneCount();
+    await trace('span', () async {}, tracer: tracer);
+    expect(contextStackZoneCount(), zones);
+  });
+
+  test('traceSync leaves no context stack behind', () {
+    final zones = contextStackZoneCount();
+    traceSync('span', () {}, tracer: tracer);
+    expect(contextStackZoneCount(), zones);
+  });
+
+  test('trace leaves no context stack behind when fn throws', () async {
+    final zones = contextStackZoneCount();
+    await expectLater(
+        trace('span', () => throw StateError('sync'), tracer: tracer),
+        throwsStateError);
+    await expectLater(
+        trace('span', () async => throw StateError('async'), tracer: tracer),
+        throwsStateError);
+    expect(contextStackZoneCount(), zones);
+  });
+
+  test('traceSync leaves no context stack behind when fn throws', () {
+    final zones = contextStackZoneCount();
+    expect(
+        () => traceSync('span', () => throw StateError('sync'), tracer: tracer),
+        throwsStateError);
+    expect(contextStackZoneCount(), zones);
   });
 
   test('trace propagates context', () {

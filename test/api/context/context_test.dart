@@ -7,6 +7,8 @@ import 'dart:async';
 
 import 'package:opentelemetry/api.dart' as api;
 import 'package:opentelemetry/sdk.dart' as sdk;
+import 'package:opentelemetry/src/api/context/context.dart'
+    show contextStackZoneCount;
 import 'package:opentelemetry/src/experimental_api.dart';
 import 'package:opentelemetry/src/sdk/trace/span.dart';
 import 'package:test/test.dart';
@@ -107,6 +109,24 @@ void main() {
       final token2 = api.Context.attach(api.Context.current);
       expect(api.Context.detach(token1), isFalse);
       expect(api.Context.detach(token2), isTrue);
+    });
+
+    test("drops a zone's context stack once its last context is detached", () {
+      final zones = contextStackZoneCount();
+      Zone.current.fork().run(() {
+        final token = api.Context.attach(api.Context.current);
+        expect(contextStackZoneCount(), zones + 1);
+        api.Context.detach(token);
+      });
+      expect(contextStackZoneCount(), zones);
+    });
+
+    test("keeps the root zone's context stack", () {
+      final zones = contextStackZoneCount();
+      Zone.root.run(() {
+        api.Context.detach(api.Context.attach(api.Context.current));
+      });
+      expect(contextStackZoneCount(), zones);
     });
 
     test('returns true on match in nested zone', () {
